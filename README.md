@@ -1,35 +1,42 @@
 # Neon Bike Rush
 
-A 2D physics-based motorcycle skill game with a **Tron: Legacy** sky and grounded dirt
-tracks. Ride across 100 procedurally-generated courses, master 4 unique bikes, earn coins and
-upgrade your machine. Pure HTML5 Canvas + JavaScript, powered by **Matter.js**.
+A 2D physics-based motorcycle skill game. Ride through ten neon worlds with 100 generated courses,
+land flips, master 4 unique bikes, earn coins and upgrade your machine. Pure HTML5 Canvas +
+JavaScript, powered by **Matter.js**.
 
 ## Features
 
-- **100 levels** – dirt hills, rhythm sections, drops, ramps, gaps, jumps and loop-the-loops
-  that get harder as you climb the ladder (difficulty 1–10).
-- **4 motorcycles** – Crimson Flash, Teal Storm, Violet Phantom and Solar Blaze, each
-  drawn entirely on canvas as a full futuristic bike with its own stats.
-- **Upgrade shop** – spend coins on 5 levels of Acceleration, Top Speed, Braking, Jump
+- **100 levels in 10 worlds** – from Sunset Strip to Black Sun. Every world has its own skyline,
+  colours, weather and favourite obstacles; Frost Grid is slippery, Orbit Station has low gravity.
+- **Three stars per level** – reach the finish, beat the target time, collect all 3 gems. Goals add up
+  over several runs.
+- **Tricks and combos** – flips, wheelies, big air, loops and perfect landings pay bonus coins; flips and
+  perfect landings also give a short boost.
+- **Checkpoints and instant restart** – after a crash the ride goes on at the last checkpoint.
+- **Ghost** – your best run of each level rides along, with split times at the checkpoints.
+- **4 motorcycles** – Crimson Flash, Teal Storm, Violet Phantom and Solar Blaze, each drawn entirely on
+  canvas with its own stats, working suspension and a rider who leans.
+- **Upgrades in the garage** – spend coins on 5 levels of Acceleration, Top Speed, Braking, Jump
   and Grip per bike.
-- **Neon rendering** – glowing terrain, particle exhaust, wheel trails, animated grid
-  background and twinkling stars.
-- **Full progress persistence** via `localStorage` (coins, upgrades, stars, unlocks).
-- **Mobile-first** – responsive canvas plus on-screen touch buttons.
+- **Sound** – engine, effects and music are made with Web Audio, no files. Sound and music can be
+  switched off separately; the choice is remembered.
+- **Full progress persistence** via `localStorage` (coins, upgrades, stars, unlocks, ghosts).
+- **Mobile-first** – responsive screens plus on-screen touch buttons.
 
 ## Controls
 
 | Action | Keyboard | Touch |
 | ------ | -------- | ----- |
-| Gas | `↑` / `W` | green **GAS** button (bottom-right) |
-| Brake / reverse | `↓` / `S` | red **BRAKE** button (bottom-left) |
-| Jump | `Space` | blue **↑** button |
-| Tilt counter-clockwise | `←` / `A` / `Q` | ↺ button |
-| Tilt clockwise | `→` / `D` / `E` | ↻ button |
-| Restart level | `R` | RESTART (HUD) |
-| Back to menu | `Esc` | MENU (HUD) |
+| Gas | `↑` / `W` | green **GAS** button |
+| Brake / reverse | `↓` / `S` | red **BRAKE** button |
+| Jump | `Space` | blue **JUMP** button |
+| Lean back (backflip, wheelie) | `←` / `A` / `Q` | ↺ button |
+| Lean forward (frontflip) | `→` / `D` / `E` | ↻ button |
+| Restart level | `R` | ↻ (top right) |
+| Pause | `P` / `Esc` | pause (top right) |
 
-Flip the bike onto its body and you crash — land on your wheels!
+The clock starts with your first input and stops while the game is paused. Hard landings are fine;
+you crash when the rider's head touches the ground, when you hit a red laser or fall into a hole.
 
 ## Run locally
 
@@ -47,19 +54,26 @@ Then open `http://localhost:8000`. You can also open `index.html` directly.
 ## Project structure
 
 ```
-index.html          Entry point + Matter.js CDN + touch overlay
-css/style.css       Neon styling for canvas & touch UI
+index.html          Entry point + in-game display + touch overlay
+css/style.css       Neon styling for menus, display & touch UI
+vendor/             Matter.js
 js/
-  storage.js        localStorage save/load
+  storage.js        localStorage save/load, repair of old saves, ghosts
+  themes.js         The ten worlds: colours, skyline, weather, physics twists
   levels.js         Seeded procedural generation of all 100 levels
-  bike.js           Bike definitions, stats, upgrades + canvas drawing
-  engine.js         Matter.js physics wrapper (terrain, bike, input, collisions)
-  renderer.js       Neon canvas rendering + shared UI primitives + HUD
+  bike.js           Bike definitions, stats, upgrades + canvas drawing of bike and rider
+  engine.js         Matter.js physics wrapper (terrain, suspension, input, tricks, crashes)
+  sound.js          Web Audio engine sound, effects and music
+  scenery.js        Cached parallax backdrops and weather
+  renderer.js       Camera, terrain, pickups, bike, particles
   controls.js       Keyboard + touch input
-  ui.js             Menus, garage, shop, level select, results screens
+  ui.js             Menus, garage, level select, pause, results, in-game display
   main.js           State machine + fixed-timestep game loop
 .github/workflows/deploy.yml   Deploy to GitHub Pages
 ```
+
+When you change the terrain in `levels.js`, raise `COURSE_VERSION` there: best times and ghosts of the old
+courses are then no longer compared, while stars and unlocks stay.
 
 ## Deployment
 

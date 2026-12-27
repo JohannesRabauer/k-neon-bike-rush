@@ -12,284 +12,325 @@
     };
   }
 
+  // Bump this when the terrain changes: ghosts and best times of older courses are then not compared.
+  var COURSE_VERSION = 2;
   var GROUND_Y = 460;
-  var STEP = 22; // horizontal spacing between terrain samples
+  var STEP = 12;          // horizontal spacing between terrain samples
+  var TOP = GROUND_Y - 420, BOTTOM = GROUND_Y + 260;
 
-  var ADJ = ['Neon', 'Cyber', 'Photon', 'Quantum', 'Vortex', 'Pulse', 'Chrome', 'Hyper',
-             'Astral', 'Plasma', 'Turbo', 'Static', 'Prism', 'Volt', 'Nova', 'Digital',
-             'Laser', 'Cosmic', 'Electric', 'Nitro'];
-  var NOUN = ['Rush', 'Circuit', 'Descent', 'Ridge', 'Canyon', 'Skyline', 'Grid', 'Vector',
-              'Loop', 'Drift', 'Highway', 'Abyss', 'Spire', 'Summit', 'Rift', 'Overdrive',
-              'Sprint', 'Gauntlet', 'Horizon', 'Meltdown'];
+  var NAMES = ('Astral Abyss|Quantum Horizon|Cyber Drift|Electric Grid|Vortex Loop|Prism Overdrive|Digital Highway|Nova Summit|' +
+    'Volt Highway|Turbo Circuit|Cyber Circuit|Static Circuit|Electric Ridge|Chrome Ridge|Electric Horizon|Prism Highway|' +
+    'Cyber Descent|Quantum Skyline|Chrome Horizon|Plasma Spire|Plasma Meltdown|Cosmic Sprint|Astral Abyss|Quantum Horizon|' +
+    'Nitro Sprint|Vortex Overdrive|Electric Ridge|Photon Drift|Nitro Overdrive|Nova Highway|Nova Horizon|Neon Canyon|Cyber Drift|' +
+    'Pulse Sprint|Pulse Overdrive|Cyber Gauntlet|Photon Abyss|Quantum Rush|Cyber Sprint|Laser Spire|Electric Drift|Prism Horizon|' +
+    'Astral Gauntlet|Plasma Horizon|Hyper Overdrive|Nova Circuit|Volt Vector|Quantum Circuit|Turbo Highway|Astral Skyline|' +
+    'Laser Drift|Quantum Sprint|Nitro Meltdown|Neon Spire|Nova Vector|Electric Skyline|Electric Spire|Digital Overdrive|' +
+    'Plasma Gauntlet|Static Abyss|Pulse Horizon|Prism Skyline|Digital Rift|Prism Descent|Prism Abyss|Neon Loop|Plasma Sprint|' +
+    'Laser Gauntlet|Digital Skyline|Chrome Rift|Chrome Canyon|Quantum Loop|Quantum Gauntlet|Turbo Vector|Laser Overdrive|Neon Grid|' +
+    'Hyper Rush|Chrome Highway|Hyper Loop|Nova Abyss|Volt Ridge|Vortex Drift|Quantum Skyline|Plasma Ridge|Static Horizon|' +
+    'Cyber Highway|Turbo Skyline|Digital Meltdown|Vortex Horizon|Photon Descent|Cyber Rush|Hyper Loop|Static Circuit|Cosmic Rush|' +
+    'Pulse Overdrive|Hyper Meltdown|Photon Horizon|Plasma Canyon|Nova Gauntlet|Volt Abyss').split('|');
 
-  var COLORS = ['#00ff88', '#00ffff', '#ff00aa', '#bf00ff', '#ffee00', '#ff6a00', '#39ff14', '#ff2d55'];
-  var SURFACE_PALETTES = [
-    { dirt: '#6c4b2f', dirtDark: '#3a2619', sand: '#b9915e', accent: '#8a5c35' },
-    { dirt: '#7b5630', dirtDark: '#402816', sand: '#c6a06b', accent: '#8d653a' },
-    { dirt: '#705134', dirtDark: '#372515', sand: '#c39d5e', accent: '#93653b' },
-    { dirt: '#5f4530', dirtDark: '#2d1f16', sand: '#af8752', accent: '#78512e' }
-  ];
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function smooth(f) { return f * f * (3 - 2 * f); }
 
-  function levelName(id, rng) {
-    var a = ADJ[Math.floor(rng() * ADJ.length)];
-    var n = NOUN[Math.floor(rng() * NOUN.length)];
-    return a + ' ' + n;
+  // ---- Course builder: a cursor that appends terrain, pads and places for pickups ----
+
+  function Course(rng, diff) {
+    this.rng = rng;
+    this.diff = diff;
+    this.gravity = global.Themes.get(diff - 1).gravity || 1;
+    this.x = -300;
+    this.y = GROUND_Y;
+    this.runs = [[[this.x, this.y]]];
+    this.loops = [];
+    this.pads = [];
+    this.checkpoints = [];
+    this.lasers = [];
+    this.gemSlots = [];   // { x, up } above the ground or { x, y } absolute
+    this.coinSlots = [];
   }
 
-  function difficultyFor(id) {
-    // Map level 1..100 to difficulty 1..10 in bands.
-    return Math.min(10, Math.max(1, Math.ceil(id / 10)));
-  }
+  Course.prototype.rand = function (a, b) { return a + this.rng() * (b - a); };
 
-  // ---- Terrain feature builders. Each returns the new {x, y} cursor. ----
+  // Append a stretch of width w; shape(f) is the height offset (up is negative) for f in 0..1.
+  Course.prototype.add = function (w, shape) {
+    var n = Math.max(2, Math.round(w / STEP)), run = this.runs[this.runs.length - 1];
+    for (var i = 1; i <= n; i++) run.push([this.x + w * i / n, this.y + shape(i / n)]);
+    this.x += w;
+    this.y += shape(1);
+  };
 
-  function clampGroundY(y) {
-    return Math.max(GROUND_Y - 260, Math.min(GROUND_Y + 120, y));
-  }
+  Course.prototype.flat = function (w) { this.add(w, function () { return 0; }); };
 
-  function addFlat(pts, x, y, width) {
-    var steps = Math.max(2, Math.round(width / STEP));
-    for (var i = 1; i <= steps; i++) pts.push([x + (i / steps) * width, y]);
-    return { x: x + width, y: y };
-  }
+  // Slope to a new height, never outside the playing field.
+  Course.prototype.slope = function (dy, w) {
+    dy = clamp(this.y + dy, TOP, BOTTOM) - this.y;
+    this.add(w || Math.max(60, Math.abs(dy) * 1.9), function (f) { return dy * smooth(f); });
+  };
 
-  function addHills(pts, x, y, rng, diff) {
-    var humps = 2 + Math.floor(rng() * 4);
-    for (var h = 0; h < humps; h++) {
-      var w = 120 + rng() * 130;
-      var amp = 28 + diff * 6 + rng() * 36;
-      var steps = Math.max(6, Math.round(w / STEP));
-      for (var i = 1; i <= steps; i++) {
-        var f = i / steps;
-        pts.push([x + f * w, y - amp * Math.sin(Math.PI * f)]);
+  // Which way is there room for a height change?
+  Course.prototype.dir = function () {
+    if (this.y < TOP + 160) return 1;
+    if (this.y > BOTTOM - 160) return -1;
+    return this.rng() < 0.5 ? -1 : 1;
+  };
+
+  Course.prototype.gem = function (dx, up) { this.gemSlots.push({ x: this.x + dx, up: up }); };
+  Course.prototype.coins = function (dx, w, n, up) {
+    for (var i = 0; i < n; i++) this.coinSlots.push({ x: this.x + dx + w * i / Math.max(1, n - 1), up: up });
+  };
+  Course.prototype.pad = function () { this.pads.push({ x: this.x + 45, w: 70 }); this.flat(100); };
+
+  // ---- Terrain features ----
+
+  var FEATURES = {
+    hills: function (c) {
+      var n = 2 + Math.floor(c.rng() * 3);
+      for (var i = 0; i < n; i++) {
+        var w = c.rand(230, 360), amp = Math.min(w * 0.24, 36 + c.diff * 6 + c.rand(0, 34));
+        if (i === 1) c.gem(w / 2, 125); else if (c.rng() < 0.6) c.coins(w * 0.3, w * 0.4, 4, 48);
+        c.add(w, hump(amp));
       }
-      x += w;
-    }
-    return { x: x, y: y };
-  }
-
-  function addBumps(pts, x, y, rng, diff) {
-    var count = 5 + Math.floor(rng() * 7);
-    var w = 30 + rng() * 16;
-    for (var i = 0; i < count; i++) {
-      var amp = 10 + rng() * (12 + diff * 3);
-      var settle = clampGroundY(y + (rng() - 0.5) * (6 + diff * 2));
-      pts.push([x + w * 0.35, y - amp * 0.7]);
-      pts.push([x + w * 0.65, y - amp]);
-      pts.push([x + w, settle]);
-      y = settle;
-      x += w;
-    }
-    return { x: x, y: y };
-  }
-
-  function addValley(pts, x, y, rng, diff) {
-    var w = 200 + rng() * 160;
-    var depth = 40 + diff * 6 + rng() * 40;
-    var steps = Math.max(8, Math.round(w / STEP));
-    for (var i = 1; i <= steps; i++) {
-      var f = i / steps;
-      pts.push([x + f * w, y + depth * Math.sin(Math.PI * f)]);
-    }
-    return { x: x + w, y: y };
-  }
-
-  function addPlateau(pts, x, y, rng, diff) {
-    // ramp up, flat top, ramp/step down
-    var dir = rng() < 0.5 ? -1 : 1;
-    var h = (40 + diff * 8 + rng() * 40) * dir;
-    var rampW = 90 + rng() * 60;
-    var steps = Math.max(5, Math.round(rampW / STEP));
-    for (var i = 1; i <= steps; i++) pts.push([x + (i / steps) * rampW, y - h * (i / steps)]);
-    x += rampW; y -= h;
-    var flat = 120 + rng() * 140;
-    var r = addFlat(pts, x, y, flat);
-    x = r.x;
-    // clamp so we don't drift off screen
-    y = clampGroundY(y);
-    return { x: x, y: y };
-  }
-
-  function addRampJump(pts, x, y, rng, diff) {
-    var rampW = 96 + rng() * 56;
-    var rampH = 58 + diff * 11 + rng() * 52;
-    var steps = Math.max(5, Math.round(rampW / STEP));
-    for (var i = 1; i <= steps; i++) {
-      var f = i / steps;
-      pts.push([x + f * rampW, y - rampH * Math.pow(f, 1.18)]);
-    }
-    var topX = x + rampW, topY = y - rampH;
-    var gapW = 96 + diff * 24 + rng() * 120;
-    var landY = clampGroundY(y + (rng() - 0.35) * (34 + diff * 9));
-    var landRamp = 84 + rng() * 64;
-    pts.push([topX + gapW, landY + 26]);
-    for (var j = 1; j <= 4; j++) {
-      var lf = j / 4;
-      pts.push([topX + gapW + lf * landRamp, landY + 26 - 26 * lf]);
-    }
-    var r = addFlat(pts, topX + gapW + landRamp, landY, 34 + rng() * 40);
-    return { x: r.x, y: landY };
-  }
-
-  function addGap(pts, x, y, rng, diff) {
-    var pre = addFlat(pts, x, y, 60 + rng() * 40);
-    var gapW = 90 + diff * 16 + rng() * 90;
-    var landY = y;
-    pts.push([pre.x + gapW, landY]);
-    var post = addFlat(pts, pre.x + gapW, landY, 80);
-    return { x: post.x, y: landY };
-  }
-
-  function addStairs(pts, x, y, rng, diff) {
-    var count = 3 + Math.floor(rng() * 4);
-    var dir = rng() < 0.5 ? -1 : 1;
-    var stepH = 18 + diff * 3 + rng() * 14;
-    var stepW = 60 + rng() * 40;
-    for (var i = 0; i < count; i++) {
-      y -= stepH * dir;
-      y = clampGroundY(y);
-      var r = addFlat(pts, x, y, stepW);
-      x = r.x;
-    }
-    return { x: x, y: y };
-  }
-
-  function addLoop(pts, x, y, rng, diff) {
-    var runIn = addFlat(pts, x, y, 44 + rng() * 32);
-    x = runIn.x;
-    var R = 66 + diff * 5 + rng() * 16;
-    var cx = x + R * 0.1, cy = y - R;
-    var startA = 112, endA = -248, dA = -12;
-    for (var a = startA; a >= endA; a += dA) {
-      var rad = a * Math.PI / 180;
-      pts.push([cx + R * Math.cos(rad), cy + R * Math.sin(rad)]);
-    }
-    pts.push([x + R * 1.65, y - 10]);
-    pts.push([x + R * 2.1, y]);
-    var r = addFlat(pts, x + R * 2.1, y, 42 + rng() * 36);
-    return { x: r.x, y: y };
-  }
-
-  function addRhythmSection(pts, x, y, rng, diff) {
-    var count = 4 + Math.floor(rng() * 3);
-    for (var i = 0; i < count; i++) {
-      var span = 70 + rng() * 42;
-      var peak = 20 + diff * 4 + rng() * 20;
-      var lip = 8 + rng() * (6 + diff * 2);
-      pts.push([x + span * 0.28, y - peak * 0.45]);
-      pts.push([x + span * 0.58, y - peak]);
-      pts.push([x + span * 0.78, y - peak + lip]);
-      var settle = clampGroundY(y + (rng() - 0.5) * (18 + diff * 4));
-      pts.push([x + span, settle]);
-      x += span;
-      y = settle;
-    }
-    return { x: x, y: y };
-  }
-
-  function addDropSection(pts, x, y, rng, diff) {
-    var run = addFlat(pts, x, y, 50 + rng() * 36);
-    x = run.x;
-    var drop = 44 + diff * 6 + rng() * 40;
-    var downW = 52 + rng() * 30;
-    pts.push([x + downW * 0.28, y - 8]);
-    pts.push([x + downW * 0.56, y + drop * 0.45]);
-    pts.push([x + downW, y + drop]);
-    x += downW;
-    y = clampGroundY(y + drop);
-    pts.push([x + 28, y - 10]);
-    pts.push([x + 58, y]);
-    return { x: x + 58, y: y };
-  }
-
-  function buildDecorations(pts, rng, color, diff) {
-    var decos = [];
-    var minX = pts[0][0], maxX = pts[pts.length - 1][0];
-    var count = 6 + Math.floor(rng() * 8);
-    for (var i = 0; i < count; i++) {
-      var t = rng();
-      var dx = minX + rng() * (maxX - minX);
-      if (t < 0.4) {
-        decos.push({ type: 'pillar', x: dx, y: GROUND_Y - 200 - rng() * 160, h: 200 + rng() * 220, color: color });
-      } else if (t < 0.7) {
-        decos.push({ type: 'ring', x: dx, y: GROUND_Y - 120 - rng() * 220, r: 30 + rng() * 60, color: color });
+    },
+    bumps: function (c) {
+      var n = 4 + Math.floor(c.rng() * 4), w = c.rand(84, 112), amp = Math.min(w * 0.17, 8 + c.diff * 1.1 + c.rand(0, 5));
+      c.coins(w, w * 3, 4, 52);
+      for (var i = 0; i < n; i++) c.add(w, hump(amp));
+    },
+    valley: function (c) {
+      var w = c.rand(320, 480), d = Math.min(w * 0.26, 50 + c.diff * 7 + c.rand(0, 40));
+      c.coins(w * 0.25, w * 0.5, 5, 46);
+      c.add(w, hump(-d));
+    },
+    plateau: function (c) {
+      var d = c.dir();
+      c.slope(d * (50 + c.diff * 9 + c.rand(0, 50)));
+      var w = c.rand(150, 260);
+      c.gem(w / 2, 125);
+      c.flat(w);
+    },
+    // Big safe jump: a kicker with ground all the way. The place for flips.
+    kicker: function (c) {
+      var h = 52 + c.diff * 4 + c.rand(0, 30), w = h * 2.3;
+      c.coins(w + 50, 210, 5, 118);
+      c.gem(w + 130, 175);
+      c.add(w, function (f) { return -h * Math.pow(f, 1.5); });
+      c.add(34, function (f) { return h * 0.55 * f; });
+      c.add(320, function (f) { return h * 0.45 * smooth(f); });
+    },
+    stairs: function (c) {
+      var n = 3 + Math.floor(c.rng() * 3), d = c.dir(), h = Math.min(44, 20 + c.diff * 2 + c.rand(0, 10));
+      for (var i = 0; i < n; i++) {
+        c.slope(d * h, 52);
+        if (i === 1) c.coins(10, 70, 3, 46);
+        c.flat(c.rand(84, 130));
+      }
+    },
+    rhythm: function (c) {
+      var n = 3 + Math.floor(c.rng() * 3), w = c.rand(165, 215), amp = Math.min(w * 0.23, 26 + c.diff * 2.2 + c.rand(0, 10));
+      c.gem(w * 1.5, 125);
+      for (var i = 0; i < n; i++) {
+        c.coinSlots.push({ x: c.x + w / 2, up: 60 });
+        c.add(w, hump(amp));
+      }
+    },
+    drop: function (c) {
+      if (c.y > BOTTOM - 130) { c.slope(-150); }
+      c.flat(c.rand(70, 120));
+      var d = 60 + c.diff * 6 + c.rand(0, 40);
+      c.coins(60, 160, 4, 90);
+      c.add(40, function (f) { return d * 0.55 * f; });
+      c.add(260, function (f) { return d * 0.45 * smooth(f); });
+    },
+    // Hole in the ground. The wide ones have a boost pad and a kicker, the others need a hop at the edge.
+    gap: function (c) {
+      var kick = c.diff === 1 || (c.diff >= 5 && c.rng() < 0.4), w, h;
+      if (kick) {
+        w = c.diff === 1 ? 105 : 190 + c.diff * 12 + c.rand(0, 40);
+        h = 34 + w * 0.09;
+        if (c.diff > 1) c.pad(); else c.flat(60);
+        c.add(h * 2.6, function (f) { return -h * Math.pow(f, 1.35); });
       } else {
-        decos.push({ type: 'chevron', x: dx, y: GROUND_Y - 80 - rng() * 200, size: 20 + rng() * 30, color: color });
+        w = 125 + c.diff * 13 + c.rand(0, 45);
+        h = 0;
+        c.flat(140);
       }
+      for (var i = 0; i < 4; i++) {
+        var g = (i + 0.5) / 4;
+        c.coinSlots.push({ x: c.x + w * g, y: c.y - (kick ? 62 : 96) - 34 * Math.sin(Math.PI * g) });
+      }
+      c.gemSlots.push({ x: c.x + w / 2, y: c.y - (kick ? 165 : 150) });
+      c.x += w;
+      c.y = clamp(c.y + 12 + c.rand(0, 30), TOP, BOTTOM);
+      c.runs.push([[c.x, c.y]]);
+      c.slope(30 + h * 0.6, 220);
+      c.flat(70);
+    },
+    // Laser hurdles on flat ground: hop over them.
+    lasers: function (c) {
+      var n = c.diff < 3 ? 1 : c.diff < 6 ? 1 + Math.floor(c.rng() * 2) : 2 + Math.floor(c.rng() * 2);
+      c.flat(230);
+      for (var i = 0; i < n; i++) {
+        var twin = c.diff >= 5 && c.rng() < 0.4;
+        c.lasers.push({ x: c.x, h: 28 + c.diff });
+        if (twin) c.lasers.push({ x: c.x + 60, h: 28 + c.diff });
+        c.coins(-70, 140, 3, 135);
+        if (i === 0) c.gem(twin ? 30 : 0, 165);
+        c.flat(i < n - 1 ? 480 / c.gravity : 200); // room to land and hop again
+      }
+    },
+    // A magnetic loop: "up" is the half you ride first, "down" the half behind you.
+    loop: function (c) {
+      c.flat(60);
+      c.pad();
+      c.flat(70);
+      var r = 112 + c.rand(0, 22), loop = { cx: c.x, cy: c.y - r, r: r, up: [], down: [] };
+      for (var a = 90; a >= -110; a -= 7) loop.up.push(ring(loop, a));
+      for (a = -70; a >= -270; a -= 7) loop.down.push(ring(loop, a));
+      loop.down.push(ring(loop, -270));
+      c.loops.push(loop);
+      for (var i = 0; i < 6; i++) {
+        var p = ring({ cx: loop.cx, cy: loop.cy, r: r - 48 }, 30 - i * 48);
+        c.coinSlots.push({ x: p[0], y: p[1] });
+      }
+      c.flat(r + 130);
+    },
+    // Boost pad, huge kicker, long landing.
+    mega: function (c) {
+      c.pad();
+      var h = 105 + c.diff * 3, land = 520;
+      c.add(h * 2.1, function (f) { return -h * Math.pow(f, 1.6); });
+      c.coins(60, 330, 7, 170);
+      c.gem(190, 250);
+      c.add(40, function (f) { return h * 0.5 * f; });
+      c.add(land, function (f) { return h * 0.5 * smooth(f); });
     }
-    return decos;
+  };
+
+  function hump(amp) { return function (f) { return -amp * (1 - Math.cos(2 * Math.PI * f)) / 2; }; }
+  function ring(l, deg) {
+    var a = deg * Math.PI / 180;
+    return [l.cx + l.r * Math.cos(a), l.cy + l.r * Math.sin(a)];
+  }
+
+  // Which features a level may use. Every world adds something and has favourites.
+  function featurePool(id) {
+    var world = Math.floor((id - 1) / 10), pool = ['hills', 'bumps', 'plateau', 'valley'];
+    if (id >= 3) pool.push('kicker');
+    if (id >= 6) pool.push('drop', 'rhythm');
+    if (id >= 8) pool.push('gap');
+    if (id >= 11) pool.push('lasers', 'lasers');
+    if (id >= 14) pool.push('stairs', 'kicker', 'gap');
+    if (id >= 24) pool.push('mega', 'rhythm');
+    if (id >= 34) pool.push('loop', 'gap');
+    if (id >= 41) pool.push('lasers', 'gap');
+    if (id >= 60) pool.push('lasers', 'gap', 'mega', 'loop');
+    var favourite = [
+      ['hills'], ['gap', 'stairs', 'lasers'], ['drop', 'plateau', 'valley'], ['hills', 'valley', 'mega'], ['rhythm', 'bumps'],
+      ['drop', 'gap', 'kicker'], ['gap', 'plateau', 'stairs'], ['loop', 'rhythm'], ['mega', 'kicker'], ['loop', 'gap', 'mega']
+    ][world];
+    return pool.concat(favourite, favourite);
+  }
+
+  // Take the edge off kinks inside a run; the ends (jump lips) stay as they are.
+  function relax(run) {
+    var src = run.map(function (p) { return p[1]; });
+    for (var i = 1; i < run.length - 1; i++) run[i][1] = src[i - 1] * 0.25 + src[i] * 0.5 + src[i + 1] * 0.25;
+  }
+
+  function heightAt(runs, x) {
+    for (var r = 0; r < runs.length; r++) {
+      var run = runs[r];
+      if (x < run[0][0] || x > run[run.length - 1][0]) continue;
+      var lo = 0, hi = run.length - 1;
+      while (hi - lo > 1) { var m = (lo + hi) >> 1; if (run[m][0] <= x) lo = m; else hi = m; }
+      var a = run[lo], b = run[hi];
+      return a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]);
+    }
+    return null;
+  }
+
+  function place(runs, slot) {
+    if (slot.y !== undefined) return { x: slot.x, y: slot.y };
+    var y = heightAt(runs, slot.x);
+    return y === null ? null : { x: slot.x, y: y - slot.up };
+  }
+
+  // One gem per third of the course.
+  function pickGems(runs, slots, from, to) {
+    var gems = [];
+    for (var i = 0; i < 3; i++) {
+      var a = from + (to - from) * i / 3, b = from + (to - from) * (i + 1) / 3, best = null, bestD = 1e9;
+      for (var s = 0; s < slots.length; s++) {
+        var d = Math.abs(slots[s].x - (a + b) / 2);
+        if (slots[s].x > a + 80 && slots[s].x < b - 80 && d < bestD) { best = slots[s]; bestD = d; }
+      }
+      var p = best && place(runs, best);
+      for (var x = (a + b) / 2; !p; x += 40) p = place(runs, { x: x, up: 125 });
+      gems.push(p);
+    }
+    return gems;
   }
 
   function generateLevel(id) {
     var rng = mulberry32(id * 2654435761 + 12345);
-    var diff = difficultyFor(id);
-    var color = COLORS[(id + diff) % COLORS.length];
-    var surface = SURFACE_PALETTES[id % SURFACE_PALETTES.length];
-
-    var pts = [];
+    var diff = Math.min(10, Math.max(1, Math.ceil(id / 10)));
+    var world = diff - 1;
+    var theme = global.Themes.get(world);
+    var c = new Course(rng, diff);
     var startX = 260;
-    var startY = GROUND_Y;
 
-    // Start platform (flat runway)
-    pts.push([-200, GROUND_Y]);
-    var cur = addFlat(pts, -200, GROUND_Y, 640); // reaches x=440
+    c.flat(startX + 520);            // start runway
+    var length = 5200 + id * 52;
+    var pool = featurePool(id), last = '', nextCheck = c.x + 2300;
+    var finale = id % 10 === 0 ? [id >= 30 ? 'mega' : 'kicker', 'loop'] : [];
 
-    var targetLen = 2600 + diff * 200 + (id % 6) * 140;
-
-    // Feature pool weighted by difficulty
-    function pickFeature() {
-      var pool = [];
-      pool.push('hills', 'bumps', 'bumps');
-      if (diff >= 2) pool.push('valley', 'plateau', 'rhythm');
-      if (diff >= 3) pool.push('ramp', 'stairs', 'drop');
-      if (diff >= 4) pool.push('gap', 'ramp', 'rhythm');
-      if (diff >= 5) pool.push('loop', 'ramp', 'gap', 'drop');
-      if (diff >= 7) pool.push('loop', 'gap', 'ramp', 'rhythm', 'loop');
-      return pool[Math.floor(rng() * pool.length)];
+    while (c.x < length || finale.length) {
+      var name;
+      if (c.x >= length) name = finale.shift();
+      else do { name = pool[Math.floor(rng() * pool.length)]; } while (name === last);
+      last = name;
+      if (c.x > nextCheck) {
+        c.flat(40);
+        c.checkpoints.push({ x: c.x + 60 });
+        c.flat(330);
+        nextCheck = c.x + 2300;
+      }
+      FEATURES[name](c);
+      c.flat(c.rand(50, 110));
     }
+    if (c.y < GROUND_Y - 200 || c.y > GROUND_Y + 160) c.slope(GROUND_Y - c.y);
+    c.flat(300);
+    var finishX = c.x;
+    c.flat(900);
 
-    var guard = 0;
-    while (cur.x < targetLen && guard < 400) {
-      guard++;
-      var f = pickFeature();
-      if (f === 'hills') cur = addHills(pts, cur.x, cur.y, rng, diff);
-      else if (f === 'bumps') cur = addBumps(pts, cur.x, cur.y, rng, diff);
-      else if (f === 'valley') cur = addValley(pts, cur.x, cur.y, rng, diff);
-      else if (f === 'plateau') cur = addPlateau(pts, cur.x, cur.y, rng, diff);
-      else if (f === 'ramp') cur = addRampJump(pts, cur.x, cur.y, rng, diff);
-      else if (f === 'gap') cur = addGap(pts, cur.x, cur.y, rng, diff);
-      else if (f === 'stairs') cur = addStairs(pts, cur.x, cur.y, rng, diff);
-      else if (f === 'loop') cur = addLoop(pts, cur.x, cur.y, rng, diff);
-      else if (f === 'rhythm') cur = addRhythmSection(pts, cur.x, cur.y, rng, diff);
-      else if (f === 'drop') cur = addDropSection(pts, cur.x, cur.y, rng, diff);
-      cur = addFlat(pts, cur.x, cur.y, 18 + rng() * 28);
-      cur.y = clampGroundY(cur.y);
-    }
-
-    // Finish platform (flat run to finish)
-    cur = addFlat(pts, cur.x, GROUND_Y, 360);
-    var finishX = cur.x - 160;
-    var finishY = GROUND_Y;
-
-    var decorations = buildDecorations(pts, rng, color, diff);
-
-    // Estimated par time for star rating (based on track length)
-    var length = cur.x;
-    var parTime = length / 300 + 6; // seconds
+    c.runs.forEach(relax);
+    var at = function (p) { p.y = heightAt(c.runs, p.x); return p; };
+    c.pads.forEach(function (p) {
+      p.y = heightAt(c.runs, p.x);
+      p.angle = Math.atan2(heightAt(c.runs, p.x + p.w / 2) - heightAt(c.runs, p.x - p.w / 2), p.w);
+    });
 
     return {
       id: id,
-      name: id + '. ' + levelName(id, rng),
+      name: id + '. ' + NAMES[id - 1],
       difficulty: diff,
-      terrain: pts,
+      world: world,
+      theme: theme,
+      color: theme.color,
+      runs: c.runs,
+      loops: c.loops,
+      pads: c.pads,
+      checkpoints: c.checkpoints.map(at),
+      lasers: c.lasers.map(at),
+      coins: c.coinSlots.map(function (s) { return place(c.runs, s); }).filter(Boolean),
+      gems: pickGems(c.runs, c.gemSlots, startX + 300, finishX - 150),
       startX: startX,
-      startY: startY - 40,
+      startY: heightAt(c.runs, startX),
       finishX: finishX,
-      finishY: finishY,
-      color: color,
-      surface: surface,
-      decorations: decorations,
-      parTime: parTime,
+      finishY: heightAt(c.runs, finishX),
+      targetTime: Math.round((finishX - startX) / 445 + 3.5 + c.loops.length),
       coinsReward: 50 + diff * 18,
       groundY: GROUND_Y
     };
@@ -299,22 +340,19 @@
   var Levels = {
     TOTAL: 100,
     GROUND_Y: GROUND_Y,
+    COURSE_VERSION: COURSE_VERSION,
+    // The three goals; each is worth one star and stays earned.
+    GOAL: { FINISH: 1, TIME: 2, GEMS: 4 },
+    heightAt: function (level, x) { return heightAt(level.runs, x); },
     get: function (id) {
       if (id < 1 || id > 100) return null;
       if (!cache[id]) cache[id] = generateLevel(id);
       return cache[id];
     },
-    all: function () {
-      var out = [];
-      for (var i = 1; i <= 100; i++) out.push(this.get(i));
-      return out;
+    computeGoals: function (level, time, gems) {
+      return Levels.GOAL.FINISH | (time <= level.targetTime ? Levels.GOAL.TIME : 0) | (gems >= 3 ? Levels.GOAL.GEMS : 0);
     },
-    // Star thresholds: 3 stars fast, 2 stars ok, 1 star finish
-    computeStars: function (level, time) {
-      if (time <= level.parTime * 0.75) return 3;
-      if (time <= level.parTime * 1.15) return 2;
-      return 1;
-    }
+    countGoals: function (mask) { return (mask & 1) + (mask >> 1 & 1) + (mask >> 2 & 1); }
   };
 
   global.Levels = Levels;

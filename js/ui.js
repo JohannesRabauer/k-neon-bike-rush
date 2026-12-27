@@ -1,333 +1,165 @@
-/* ui.js - Menus, screens and shop (drawn on canvas, click hit-testing) */
+/* ui.js - Menus, garage, level select, pause, results and the in-game display (HTML over the canvas) */
 (function (global) {
   'use strict';
 
-  function UI(renderer) {
-    this.r = renderer;
-    this.buttons = [];
+  var ICON = {
+    coin: '<svg class="ic" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9" fill="#ffd83d"/><circle cx="10" cy="10" r="6.3" fill="none" stroke="#b87900" stroke-width="1.3"/><path d="M10 6.6 13.4 10 10 13.4 6.6 10Z" fill="#b87900"/></svg>',
+    gem: '<svg class="ic gem" viewBox="0 0 20 20"><path d="M10 1 17 7.5 10 19 3 7.5Z"/></svg>',
+    star: '<svg class="ic star" viewBox="0 0 24 24"><path d="m12 1.8 3.1 6.6 7.2.9-5.3 5 1.4 7.1L12 17.9l-6.4 3.5L7 14.3 1.700 9.300l7.200-.9Z"/></svg>',
+    lock: '<svg class="ic lock" viewBox="0 0 24 24"><path d="M7 10V7.500a5 5 0 0 1 10 0V10" fill="none" stroke="currentColor" stroke-width="2.400"/><rect x="4.500" y="10" width="15" height="11" rx="2.500" fill="currentColor"/></svg>',
+    flag: '<svg class="ic" viewBox="0 0 24 24"><path d="M5 22V3h14l-3 5 3 5H7v9Z" fill="currentColor"/></svg>',
+    clock: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8.500" fill="none" stroke="currentColor" stroke-width="2.400"/><path d="M12 8.500V13l3 2M9.500 2h5" fill="none" stroke="currentColor" stroke-width="2.400" stroke-linecap="round"/></svg>'
+  };
+  var LABELS = { acceleration: 'ACCELERATION', topSpeed: 'TOP SPEED', braking: 'BRAKING', jump: 'JUMP', grip: 'GRIP' };
+
+  function UI() {
+    this.root = document.getElementById('ui');
     this.onAction = null;      // function(action, data)
     this.garageIndex = Save.getSelectedBike();
-    this.shopBikeIndex = Save.getSelectedBike();
-    this.lastResult = null;    // for LEVEL_COMPLETE / GAME_OVER
-    this.currentLevelId = 1;
+    this.world = 0;
+    this.hud = {};
+    ['hud', 'hud-name', 'hud-goals', 'hud-time', 'hud-bar', 'hud-speed', 'hud-combo', 'hud-hint'].forEach(function (id) {
+      this.hud[id.replace('hud-', '')] = document.getElementById(id);
+    }, this);
+    this.hud.fill = this.hud.bar.firstElementChild;
+    this.shown = {};
+    var self = this;
+    this.root.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-action]');
+      if (b && self.onAction) self.onAction(b.getAttribute('data-action'), b.getAttribute('data-value'));
+    });
   }
 
-  UI.prototype._btn = function (rect, action, data) {
-    this.buttons.push({ x: rect.x, y: rect.y, w: rect.w, h: rect.h, action: action, data: data });
-  };
-
-  UI.prototype.handlePointer = function (x, y) {
-    // iterate topmost-last so later buttons win
-    for (var i = this.buttons.length - 1; i >= 0; i--) {
-      var b = this.buttons[i];
-      if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
-        if (this.onAction) this.onAction(b.action, b.data);
-        return true;
-      }
-    }
-    return false;
-  };
-
-  UI.prototype.beginFrame = function () { this.buttons = []; };
-
-  UI.prototype.coinBar = function () {
-    var r = this.r;
-    r.neonText('\u25C6 ' + Save.getCoins(), r.width - 20, 32, 20, '#ffee00', 'right');
-  };
-
-  // ================= MAIN MENU =================
-  UI.prototype.drawMenu = function (time) {
-    var r = this.r, ctx = r.ctx, w = r.width, h = r.height;
-    r.drawBackground(time, time * 0.05);
-
-    // Animated title
-    var pulse = 0.6 + 0.4 * Math.sin(time * 0.004);
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    var big = Math.min(72, w / 9);
-    ctx.font = '900 ' + big + "px 'Orbitron', monospace";
-    ctx.shadowColor = '#00ffff'; ctx.shadowBlur = 30 * pulse;
-    ctx.fillStyle = '#00ffff';
-    ctx.fillText('NEON BIKE', w / 2, h * 0.24);
-    ctx.shadowColor = '#ff00aa'; ctx.shadowBlur = 30 * pulse;
-    ctx.fillStyle = '#ff2d9b';
-    ctx.fillText('RUSH', w / 2, h * 0.24 + big * 1.05);
-    ctx.restore();
-
-    this.coinBar();
-
-    var bw = Math.min(300, w * 0.7), bx = (w - bw) / 2;
-    var by = h * 0.5, gap = 66;
-    r.drawButton({ x: bx, y: by, w: bw, h: 52 }, '\u25B6 PLAY', '#00ff88', { fontSize: 22 });
-    this._btn({ x: bx, y: by, w: bw, h: 52 }, 'play');
-
-    r.drawButton({ x: bx, y: by + gap, w: bw, h: 52 }, 'GARAGE', '#00ffff', { fontSize: 20 });
-    this._btn({ x: bx, y: by + gap, w: bw, h: 52 }, 'garage');
-
-    r.drawButton({ x: bx, y: by + gap * 2, w: bw, h: 52 }, 'LEVELS', '#bf00ff', { fontSize: 20 });
-    this._btn({ x: bx, y: by + gap * 2, w: bw, h: 52 }, 'levels');
-
-    var completed = Save.countCompleted();
-    r.neonText(completed + ' / 100 LEVELS COMPLETE', w / 2, by + gap * 3 + 6, 13, '#8fd0ff', 'center');
-
-    r.neonText('\u2191 gas  \u00B7  \u2193 brake  \u00B7  \u2190/\u2192 tilt  \u00B7  Space jump  \u00B7  R restart', w / 2, h - 24, 12, '#5f7fb0', 'center');
-  };
-
-  // ================= BIKE SELECT / GARAGE =================
-  UI.prototype.drawGarage = function (time) {
-    var r = this.r, w = r.width, h = r.height;
-    r.drawBackground(time, 0);
-    r.neonText('GARAGE', w / 2, 46, 34, '#00ffff', 'center');
-    this.coinBar();
-
-    var def = Bikes.get(this.garageIndex);
-
-    // Bike preview
-    var cx = w / 2, cy = h * 0.34;
-    var ctx = r.ctx;
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(1.7, 1.7);
-    var pulse = 0.5 + 0.5 * Math.sin(time * 0.02);
-    Bikes.draw(ctx, this.garageIndex, { wheelBase: 74, wheelRadius: 20, pulse: pulse });
-    ctx.restore();
-
-    r.neonText(def.name, cx, cy + 80, 26, def.color, 'center');
-    r.neonText(def.desc, cx, cy + 108, 13, '#a9c7e6', 'center');
-
-    // Prev / Next arrows
-    r.drawButton({ x: cx - 170, y: cy - 20, w: 46, h: 46 }, '\u2039', def.color, { fontSize: 28 });
-    this._btn({ x: cx - 170, y: cy - 20, w: 46, h: 46 }, 'garagePrev');
-    r.drawButton({ x: cx + 124, y: cy - 20, w: 46, h: 46 }, '\u203A', def.color, { fontSize: 28 });
-    this._btn({ x: cx + 124, y: cy - 20, w: 46, h: 46 }, 'garageNext');
-
-    // Stats bars
-    var stats = Bikes.effectiveStats(this.garageIndex);
-    var sy = cy + 145;
-    this._drawStatBars(stats, w / 2 - 150, sy, 300, def.color);
-
-    // Buttons: Select, Upgrade, Back
-    var selected = (Save.getSelectedBike() === this.garageIndex);
-    var bw = 150, by = h - 76;
-    r.drawButton({ x: w / 2 - bw - 8, y: by, w: bw, h: 48 }, selected ? '\u2713 SELECTED' : 'SELECT',
-      selected ? '#00ff88' : '#ffffff', { active: selected });
-    this._btn({ x: w / 2 - bw - 8, y: by, w: bw, h: 48 }, 'selectBike');
-
-    r.drawButton({ x: w / 2 + 8, y: by, w: bw, h: 48 }, 'UPGRADE', '#ffee00', {});
-    this._btn({ x: w / 2 + 8, y: by, w: bw, h: 48 }, 'openShop');
-
-    r.drawButton({ x: 16, y: 24, w: 90, h: 40 }, '\u2039 BACK', '#8fd0ff', { fontSize: 14 });
-    this._btn({ x: 16, y: 24, w: 90, h: 40 }, 'menu');
-  };
-
-  UI.prototype._drawStatBars = function (stats, x, y, w, color) {
-    var r = this.r;
-    var keys = Bikes.STAT_KEYS;
-    var labels = { acceleration: 'ACCEL', topSpeed: 'SPEED', braking: 'BRAKE', jump: 'JUMP', grip: 'GRIP' };
-    var rowH = 26;
-    for (var i = 0; i < keys.length; i++) {
-      var k = keys[i], val = stats[k];
-      var yy = y + i * rowH;
-      r.neonText(labels[k], x, yy + 8, 12, '#a9c7e6', 'left');
-      var barX = x + 74, barW = w - 74;
-      var ctx = r.ctx;
-      ctx.save();
-      ctx.fillStyle = 'rgba(255,255,255,0.08)';
-      r.roundRectPath(barX, yy, barW, 12, 6); ctx.fill();
-      var frac = Math.max(0, Math.min(1, (val - 0.7) / (2.3 - 0.7)));
-      ctx.fillStyle = color;
-      ctx.shadowBlur = 10; ctx.shadowColor = color;
-      r.roundRectPath(barX, yy, Math.max(6, barW * frac), 12, 6); ctx.fill();
-      ctx.restore();
-    }
-  };
-
-  // ================= UPGRADE SHOP =================
-  UI.prototype.drawShop = function (time) {
-    var r = this.r, w = r.width, h = r.height;
-    r.drawBackground(time, 0);
-    var idx = this.shopBikeIndex;
-    var def = Bikes.get(idx);
-    r.neonText('UPGRADE SHOP', w / 2, 46, 30, '#ffee00', 'center');
-    r.neonText(def.name, w / 2, 78, 18, def.color, 'center');
-    this.coinBar();
-
-    var up = Save.getUpgrades(idx);
-    var stats = Bikes.effectiveStats(idx);
-    var keys = Bikes.STAT_KEYS;
-    var labels = { acceleration: 'ACCELERATION', topSpeed: 'TOP SPEED', braking: 'BRAKING', jump: 'JUMP', grip: 'GRIP' };
-
-    var x = Math.max(20, w / 2 - 230), colW = Math.min(460, w - 40);
-    var y0 = 120, rowH = 74;
-    for (var i = 0; i < keys.length; i++) {
-      var k = keys[i];
-      var lvl = up[k];
-      var yy = y0 + i * rowH;
-      r.neonText(labels[k], x, yy, 15, '#d8f6ff', 'left');
-
-      // pip bar (5 segments)
-      var pipX = x, pipY = yy + 14, pipW = colW - 170, seg = pipW / Bikes.MAX_UPGRADE;
-      var ctx = r.ctx;
-      for (var p = 0; p < Bikes.MAX_UPGRADE; p++) {
-        ctx.save();
-        var filled = p < lvl;
-        ctx.fillStyle = filled ? def.color : 'rgba(255,255,255,0.08)';
-        if (filled) { ctx.shadowBlur = 10; ctx.shadowColor = def.color; }
-        r.roundRectPath(pipX + p * seg + 2, pipY, seg - 6, 14, 4); ctx.fill();
-        ctx.restore();
-      }
-
-      // cost + buy button
-      var cost = Bikes.upgradeCost(lvl);
-      var btnX = x + colW - 150, btnW = 150;
-      if (cost === null) {
-        r.drawButton({ x: btnX, y: yy - 6, w: btnW, h: 40 }, 'MAX', '#00ff88', { active: true, fontSize: 15 });
-      } else {
-        var afford = Save.getCoins() >= cost;
-        r.drawButton({ x: btnX, y: yy - 6, w: btnW, h: 40 }, '\u25C6 ' + cost, afford ? '#ffee00' : '#ff6680',
-          { disabled: !afford, fontSize: 15 });
-        this._btn({ x: btnX, y: yy - 6, w: btnW, h: 40 }, 'buyUpgrade', k);
-      }
-    }
-
-    r.drawButton({ x: 16, y: 24, w: 90, h: 40 }, '\u2039 BACK', '#8fd0ff', { fontSize: 14 });
-    this._btn({ x: 16, y: 24, w: 90, h: 40 }, 'garage');
-  };
-
-  // ================= LEVEL SELECT =================
-  UI.prototype.drawLevelSelect = function (time) {
-    var r = this.r, w = r.width, h = r.height;
-    r.drawBackground(time, 0);
-    r.neonText('SELECT LEVEL', w / 2, 44, 28, '#bf00ff', 'center');
-    this.coinBar();
-
-    var cols = 10, rows = 10;
-    var pad = 8;
-    var areaW = Math.min(w - 24, 560);
-    var cell = Math.floor((areaW - pad * (cols - 1)) / cols);
-    var gridW = cell * cols + pad * (cols - 1);
-    var startX = (w - gridW) / 2;
-    var startY = 76;
-    var ctx = r.ctx;
-
-    for (var i = 0; i < 100; i++) {
-      var id = i + 1;
-      var cx = startX + (i % cols) * (cell + pad);
-      var cy = startY + Math.floor(i / cols) * (cell + pad);
-      var unlocked = Save.isLevelUnlocked(id);
-      var result = Save.getLevelResult(id);
-      var lvl = Levels.get(id);
-
-      ctx.save();
-      if (!unlocked) {
-        ctx.fillStyle = 'rgba(255,255,255,0.04)';
-        ctx.strokeStyle = 'rgba(140,150,190,0.25)';
-        ctx.lineWidth = 1.5;
-      } else {
-        ctx.fillStyle = result ? Bikes.hexA(lvl.color, 0.18) : 'rgba(10,14,30,0.7)';
-        ctx.strokeStyle = lvl.color;
-        ctx.lineWidth = 2;
-        ctx.shadowBlur = 10; ctx.shadowColor = lvl.color;
-      }
-      r.roundRectPath(cx, cy, cell, cell, 6);
-      ctx.fill(); ctx.stroke();
-      ctx.restore();
-
-      if (unlocked) {
-        r.neonText('' + id, cx + cell / 2, cy + cell / 2 - (result ? 4 : 0),
-          Math.max(11, cell * 0.34), unlocked ? '#ffffff' : '#666', 'center');
-        if (result) {
-          // stars
-          var sSize = Math.max(5, cell * 0.10);
-          var starY = cy + cell - sSize - 4;
-          for (var s = 0; s < 3; s++) {
-            var sx = cx + cell / 2 + (s - 1) * (sSize * 2.4);
-            ctx.save();
-            ctx.fillStyle = s < result.stars ? '#ffee00' : 'rgba(255,255,255,0.18)';
-            if (s < result.stars) { ctx.shadowBlur = 8; ctx.shadowColor = '#ffee00'; }
-            drawStar(ctx, sx, starY, sSize);
-            ctx.restore();
-          }
-        }
-        this._btn({ x: cx, y: cy, w: cell, h: cell }, 'startLevel', id);
-      } else {
-        r.neonText('\uD83D\uDD12', cx + cell / 2, cy + cell / 2, Math.max(10, cell * 0.3), '#8090b0', 'center');
-      }
-    }
-
-    r.drawButton({ x: 16, y: 24, w: 90, h: 40 }, '\u2039 BACK', '#8fd0ff', { fontSize: 14 });
-    this._btn({ x: 16, y: 24, w: 90, h: 40 }, 'menu');
-  };
-
-  // ================= LEVEL COMPLETE =================
-  UI.prototype.drawLevelComplete = function (time) {
-    var r = this.r, w = r.width, h = r.height;
-    var res = this.lastResult || { stars: 1, time: 0, reward: 0 };
-    r.drawBackground(time, 0);
-
-    r.neonText('LEVEL COMPLETE', w / 2, h * 0.2, 34, '#00ff88', 'center');
-    r.neonText(res.levelName || '', w / 2, h * 0.2 + 34, 16, res.color || '#fff', 'center');
-
-    // Stars big
-    var ctx = r.ctx;
-    var sy = h * 0.38, ss = 34;
-    for (var s = 0; s < 3; s++) {
-      var sx = w / 2 + (s - 1) * (ss * 3);
-      var earned = s < res.stars;
-      var pulse = earned ? (1 + 0.12 * Math.sin(time * 0.006 + s)) : 1;
-      ctx.save();
-      ctx.fillStyle = earned ? '#ffee00' : 'rgba(255,255,255,0.15)';
-      if (earned) { ctx.shadowBlur = 22; ctx.shadowColor = '#ffee00'; }
-      drawStar(ctx, sx, sy, ss * pulse);
-      ctx.restore();
-    }
-
-    r.neonText('TIME  ' + Renderer.fmtTime(res.time), w / 2, h * 0.55, 22, '#ffffff', 'center');
-    r.neonText('\u25C6 +' + res.reward + (res.firstTime ? '' : ' (replay)'), w / 2, h * 0.55 + 32, 18, '#ffee00', 'center');
-
-    var bw = Math.min(150, w * 0.4), by = h * 0.72;
-    var hasNext = this.currentLevelId < 100;
-    if (hasNext) {
-      r.drawButton({ x: w / 2 - bw - 8, y: by, w: bw, h: 50 }, 'NEXT \u203A', '#00ff88', {});
-      this._btn({ x: w / 2 - bw - 8, y: by, w: bw, h: 50 }, 'nextLevel');
-      r.drawButton({ x: w / 2 + 8, y: by, w: bw, h: 50 }, 'RETRY', '#00ffff', {});
-      this._btn({ x: w / 2 + 8, y: by, w: bw, h: 50 }, 'retryLevel');
-    } else {
-      r.drawButton({ x: w / 2 - bw / 2, y: by, w: bw, h: 50 }, 'RETRY', '#00ffff', {});
-      this._btn({ x: w / 2 - bw / 2, y: by, w: bw, h: 50 }, 'retryLevel');
-    }
-    r.drawButton({ x: w / 2 - 75, y: by + 62, w: 150, h: 44 }, 'LEVELS', '#bf00ff', { fontSize: 15 });
-    this._btn({ x: w / 2 - 75, y: by + 62, w: 150, h: 44 }, 'levels');
-  };
-
-  // ================= GAME OVER =================
-  UI.prototype.drawGameOver = function (time) {
-    var r = this.r, w = r.width, h = r.height;
-    r.drawBackground(time, 0);
-    r.neonText('CRASHED', w / 2, h * 0.34, 52, '#ff003c', 'center');
-    r.neonText(this.lastResult ? this.lastResult.levelName : '', w / 2, h * 0.34 + 40, 16, '#ff6680', 'center');
-
-    var bw = Math.min(200, w * 0.7);
-    r.drawButton({ x: w / 2 - bw / 2, y: h * 0.55, w: bw, h: 54 }, '\u21BB RETRY', '#00ffff', { fontSize: 22 });
-    this._btn({ x: w / 2 - bw / 2, y: h * 0.55, w: bw, h: 54 }, 'retryLevel');
-
-    r.drawButton({ x: w / 2 - bw / 2, y: h * 0.55 + 68, w: bw, h: 48 }, 'LEVELS', '#bf00ff', { fontSize: 18 });
-    this._btn({ x: w / 2 - bw / 2, y: h * 0.55 + 68, w: bw, h: 48 }, 'levels');
-  };
-
-  function drawStar(ctx, cx, cy, r) {
-    ctx.beginPath();
-    for (var i = 0; i < 5; i++) {
-      var a = -Math.PI / 2 + i * (Math.PI * 2 / 5);
-      var x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      var a2 = a + Math.PI / 5;
-      ctx.lineTo(cx + Math.cos(a2) * r * 0.45, cy + Math.sin(a2) * r * 0.45);
-    }
-    ctx.closePath();
-    ctx.fill();
+  function btn(action, label, cls, value) {
+    return '<button class="btn ' + (cls || '') + '" data-action="' + action + '"' + (value !== undefined ? ' data-value="' + value + '"' : '') + '>' + label + '</button>';
+  }
+  function coins(n) { return '<span class="coins">' + ICON.coin + n + '</span>'; }
+  function header(title, back) {
+    return '<header>' + btn(back || 'menu', '\u2039 BACK', 'small blue') + '<h2>' + title + '</h2>' + coins(Save.getCoins()) + '</header>';
+  }
+  function toggles() {
+    var s = Save.getSettings();
+    return '<div class="toggles">' + ['sound', 'music'].map(function (k) {
+      return '<button class="btn small ' + (s[k] ? 'green' : 'off') + '" data-action="toggle" data-value="' + k + '" aria-pressed="' + s[k] + '">' + k.toUpperCase() + (s[k] ? ' ON' : ' OFF') + '</button>';
+    }).join('') + '</div>';
   }
 
+  UI.prototype._show = function (cls, html, focus) {
+    this.root.className = cls;
+    this.root.innerHTML = html;
+    var f = focus && this.root.querySelector(focus);
+    if (f) f.focus({ preventScroll: true });
+  };
+
+  UI.prototype.hide = function () { this._show('', ''); };
+
+  // Arrow keys walk through the buttons of the open screen
+  UI.prototype.moveFocus = function (dir) {
+    var all = Array.prototype.slice.call(this.root.querySelectorAll('button:not(:disabled)'));
+    if (!all.length) return;
+    var i = all.indexOf(document.activeElement);
+    all[i < 0 ? 0 : (i + dir + all.length) % all.length].focus();
+  };
+
+  UI.prototype.menu = function () {
+    var next = Save.nextLevel(), done = Save.countCompleted();
+    this._show('menu',
+      '<div class="top">' + coins(Save.getCoins()) + '</div>' +
+      '<h1><span>NEON BIKE</span><span>RUSH</span></h1>' +
+      '<div class="stack">' + btn('play', '\u25B6 PLAY <small>LEVEL ' + next + '</small>', 'green big') +
+      '<div class="row">' + btn('garage', 'GARAGE', 'cyan') + btn('levels', 'LEVELS', 'purple') + '</div>' + toggles() + '</div>' +
+      '<p class="note">' + done + ' / 100 LEVELS \u00B7 ' + Save.countStars() + ' / 300 STARS</p>' +
+      '<p class="keys">\u2191 gas \u00B7 \u2193 brake \u00B7 \u2190 \u2192 lean \u00B7 Space jump \u00B7 R restart \u00B7 P pause</p>', '.big');
+  };
+
+  // Garage and upgrade shop in one screen
+  UI.prototype.garage = function (focus) {
+    var i = this.garageIndex, def = Bikes.get(i), up = Save.getUpgrades(i), stats = Bikes.effectiveStats(i);
+    var selected = Save.getSelectedBike() === i, money = Save.getCoins();
+    var rows = Bikes.STAT_KEYS.map(function (k) {
+      var cost = Bikes.upgradeCost(up[k]), fill = Math.max(4, Math.min(100, (stats[k] - 0.7) / 1.4 * 100));
+      var b = cost === null ? '<button class="btn small green" disabled>MAX</button>' :
+        '<button class="btn small yellow buy" data-action="buyUpgrade" data-value="' + k + '" aria-label="Upgrade ' + LABELS[k] + ' for ' + cost + ' coins"' + (money < cost ? ' disabled' : '') + '>' + ICON.coin + cost + '</button>';
+      return '<div class="stat"><div><label>' + LABELS[k] + ' <em>' + '\u25CF'.repeat(up[k]) + '<s>' + '\u25CF'.repeat(Bikes.MAX_UPGRADE - up[k]) + '</s></em></label><div class="meter"><i style="width:' + fill + '%;background:' + def.color + '"></i></div></div>' + b + '</div>';
+    }).join('');
+    this._show('garage', header('GARAGE') +
+      '<div class="cols"><div class="bikecol"><div class="stage">' + btn('garagePrev', '\u2039', 'arrow') + '<canvas id="preview" width="560" height="340"></canvas>' + btn('garageNext', '\u203A', 'arrow') + '</div>' +
+      '<h3 style="color:' + def.color + '">' + def.name + '</h3><p>' + def.desc + '</p>' +
+      btn('selectBike', selected ? '\u2713 SELECTED' : 'SELECT', selected ? 'green' : 'cyan') + '</div>' +
+      '<div class="stats">' + rows + '</div></div>', focus || '[data-action=selectBike]');
+  };
+
+  UI.prototype.drawPreview = function (time) {
+    var c = document.getElementById('preview');
+    if (!c) return;
+    var g = c.getContext('2d'), bob = Math.sin(time * 0.012) * 0.7, spin = time * 0.006;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, c.width, c.height);
+    g.setTransform(3.3, 0, 0, 3.3, 280, 190);
+    g.fillStyle = 'rgba(0,0,0,0.45)';
+    g.beginPath(); g.ellipse(0, 43, 56, 4, 0, 0, 7); g.fill();
+    Bikes.draw(g, this.garageIndex, { rearTravel: 24 - bob, frontTravel: 24 + bob * 0.5, rearAngle: spin, frontAngle: spin, throttle: 1, time: time, lean: Math.sin(time * 0.0013) * 0.5 });
+  };
+
+  UI.prototype.levels = function (focus) {
+    var w = this.world, theme = Themes.get(w), html = '', stars = 0;
+    for (var id = w * 10 + 1; id <= w * 10 + 10; id++) {
+      var open = Save.isLevelUnlocked(id), r = Save.getLevelResult(id), n = r ? r.stars : 0;
+      stars += n;
+      html += open ?
+        '<button class="tile' + (r ? ' done' : ' next') + '" data-action="startLevel" data-value="' + id + '" aria-label="Level ' + id + ', ' + n + ' stars"><b>' + id + '</b><span>' + ICON.star.repeat(n) + '<s>' + ICON.star.repeat(3 - n) + '</s></span></button>' :
+        '<button class="tile" disabled aria-label="Level ' + id + ', locked">' + ICON.lock + '</button>';
+    }
+    this._show('levels', header('SELECT LEVEL') +
+      '<div class="world" style="--c:' + theme.color + '">' +
+      '<div class="worldhead">' + btn('worldPrev', '\u2039', 'arrow') + '<div><small>WORLD ' + (w + 1) + ' OF 10 \u00B7 ' + stars + ' / 30 STARS</small><h3>' + theme.name + '</h3><p>' + (theme.note || 'Levels ' + (w * 10 + 1) + ' to ' + (w * 10 + 10)) + '</p></div>' + btn('worldNext', '\u203A', 'arrow') + '</div>' +
+      '<div class="grid">' + html + '</div></div>', focus || '.tile.next, .tile.done');
+  };
+
+  UI.prototype.pause = function (name) {
+    this._show('panel', '<div class="card"><h2>PAUSED</h2><p>' + name + '</p>' + btn('resume', '\u25B6 RESUME', 'green big') +
+      '<div class="row">' + btn('retryLevel', 'RESTART', 'cyan') + btn('levels', 'LEVELS', 'purple') + '</div>' + toggles() + '</div>', '.big');
+  };
+
+  UI.prototype.results = function (res) {
+    var G = Levels.GOAL, l = res.level;
+    var goal = function (bit, icon, text, value) {
+      var now = res.run & bit, had = res.goals & bit;
+      return '<li class="' + (had ? 'got' : '') + (res.newGoals & bit ? ' new' : '') + '">' + ICON.star + '<span>' + icon + text + '</span><b>' + (value || '') + (now || !had ? '' : ' <small>earned before</small>') + '</b></li>';
+    };
+    var last = l.id >= 100;
+    this._show('panel', '<div class="card result"><h2>LEVEL COMPLETE</h2><p>' + l.name + (res.best ? ' \u00B7 <em>NEW BEST TIME</em>' : '') + '</p><ul>' +
+      goal(G.FINISH, ICON.flag, 'Reach the finish') +
+      goal(G.TIME, ICON.clock, 'Under ' + l.targetTime + ' s', Renderer.fmtTime(res.time)) +
+      goal(G.GEMS, ICON.gem, 'Collect 3 gems', res.gems + ' / 3') + '</ul>' +
+      '<div class="loot">' + coins('+' + (res.reward + res.coins)) + '<small>' + res.reward + (res.firstTime ? ' first finish' : ' replay') + ' \u00B7 ' + res.pickup + ' coins \u00B7 ' + res.tricks + ' tricks</small></div>' +
+      (last ? btn('retryLevel', 'RETRY', 'green big') : btn('nextLevel', 'NEXT \u203A', 'green big')) +
+      '<div class="row">' + (last ? '' : btn('retryLevel', 'RETRY', 'cyan')) + btn('levels', 'LEVELS', 'purple') + btn('garage', 'GARAGE', 'yellow') + '</div></div>', '.big');
+  };
+
+  // ---------- In-game display: only touch the page when something changed ----------
+  UI.prototype._set = function (key, value, apply) {
+    if (this.shown[key] === value) return;
+    this.shown[key] = value;
+    apply(value);
+  };
+
+  UI.prototype.showHud = function (on) { this.hud.hud.classList.toggle('hidden', !on); };
+
+  UI.prototype.updateHud = function (o) {
+    var h = this.hud;
+    this._set('name', o.level.name, function (v) { h.name.textContent = v; h.hud.style.setProperty('--c', o.level.color); });
+    this._set('time', Renderer.fmtTime(o.time), function (v) { h.time.textContent = v; });
+    this._set('late', o.time > o.level.targetTime, function (v) { h.time.classList.toggle('late', v); });
+    this._set('bar', Math.round(o.progress * 200) / 2, function (v) { h.fill.style.width = v + '%'; });
+    this._set('goals', o.level.id + '|' + o.gems + '|' + o.coins, function () {
+      h.goals.innerHTML = '<span class="gems">' + ICON.gem.repeat(o.gems) + '<s>' + ICON.gem.repeat(3 - o.gems) + '</s></span><span>' + ICON.clock + o.level.targetTime + 's</span><span>' + ICON.coin + o.coins + '</span>';
+    });
+    this._set('speed', Math.round(o.speed / 5) * 5, function (v) { h.speed.firstElementChild.textContent = v; });
+    this._set('combo', o.combo > 1 ? o.combo : 0, function (v) { h.combo.textContent = v ? 'COMBO x' + v : ''; });
+    this._set('hint', o.hint, function (v) { h.hint.innerHTML = v; });
+  };
+
+  UI.ICON = ICON;
   global.UI = UI;
 })(window);
